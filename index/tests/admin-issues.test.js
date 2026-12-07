@@ -171,3 +171,47 @@ test('Excel utility reads actual XLSX first-sheet rows with read-excel-file v9',
   assert.equal(records[0]['学号'], '10240001')
   assert.equal(records[0]['成绩'], '92')
 })
+
+test('political status import requires three unique headers and retains worksheet row numbers', async () => {
+  const { default: writeExcel } = await import('write-excel-file/node')
+  const headers = ['学号', '姓名', '政治面貌']
+  const cells = values => values.map(value => ({ value, type: String }))
+  const workbook = rows => writeExcel(rows.map(cells)).toBuffer()
+  const source = read('utils/excel.js').replace("import('read-excel-file/browser')", 'load()')
+  const readExcel = new Function('load', source.replace(/export /g, '') + '\nreturn readExcelObjects')(
+    () => import('read-excel-file/node'))
+  const options = { requiredHeaders: headers, includeRowNumber: true }
+  const records = await readExcel(await workbook([
+    headers, ['00123', '示例甲', '中共党员'], [], ['00124', '示例乙', '群众']
+  ]), options)
+  assert.deepEqual(records.map(row => [row.rowNumber, row['学号']]), [[2, '00123'], [4, '00124']])
+  await assert.rejects(readExcel(await workbook([
+    ['学号', '学号', '姓名', '政治面貌'], ['00123', '00124', '示例甲', '中共党员']
+  ]), options), /第一行应包含且只出现一次/)
+})
+
+test('political status import writes only reviewed rows and round-trips the original status', async () => {
+  const ready = { rowNumber: 2, studentId: '00123', name: '示例甲', politicalStatus: '中共党员', currentPoliticalStatus: null, status: 'ready' }
+  const invalid = { rowNumber: 4, studentId: '00124', name: '示例乙', politicalStatus: '', status: 'invalid' }
+  const rows = { value: [ready, invalid] }
+  const calls = []
+  const emitted = []
+  const { applyPreview } = handlers('components/PoliticalStatusImportDialog.vue', ['applyPreview'], {
+    rows, busy: { value: '' }, applied: { value: false }, counts: { value: { ready: 1 } },
+    page: { value: 2 }, errorMessage: { value: '' },
+    updatePoliticalStatuses: async (...args) => {
+      calls.push(args)
+      return { code: 200, data: { rows: [{ ...ready, status: 'updated' }] } }
+    },
+    emit: event => emitted.push(event)
+  })
+  await applyPreview()
+  await applyPreview()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0][1], false)
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0][0])), [{
+    rowNumber: 2, studentId: '00123', name: '示例甲', politicalStatus: '中共党员', expectedCurrentStatus: null
+  }])
+  assert.deepEqual(rows.value.map(row => row.status), ['updated', 'invalid'])
+  assert.deepEqual(emitted, ['updated'])
+})

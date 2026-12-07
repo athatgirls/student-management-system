@@ -215,7 +215,9 @@ class SecurityRegressionTest {
         List<String[]> adminOnlyEndpoints = List.of(
                 new String[]{"POST", "/msi/major/create"},
                 new String[]{"POST", "/msi/major/delete-by-name"},
-                new String[]{"POST", "/msi/student/batch-update-major"});
+                new String[]{"POST", "/msi/student/batch-update-major"},
+                new String[]{"POST", "/msi/student/batch-update-political-status"},
+                new String[]{"POST", "/msi/student/batch-update-political-status/"});
 
         for (String[] endpoint : adminOnlyEndpoints) {
             assertEquals(401, status(security, null, endpoint[0], endpoint[1]));

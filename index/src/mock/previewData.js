@@ -760,6 +760,9 @@ export function createPreviewResponse(config = {}) {
     return success(['/uploads/preview-file.png'])
   }
 
+  if (path === '/student/batch-update-political-status') {
+    return { code: 400, data: null, msg: '请登录正式系统后维护学生的政治面貌' }
+  }
   if (path === '/student/import') {
     return { code: 400, data: null, msg: '预览模式不支持导入名单，数据不会保存' }
   }

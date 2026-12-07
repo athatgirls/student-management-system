@@ -36,6 +36,7 @@ public class SecurityConfig {
                 .antMatchers("/msi/**/admin/**").hasRole("ADMIN")
                 .antMatchers("/msi/student/list", "/msi/student/create", "/msi/student/import",
                         "/msi/student/batch-delete", "/msi/student/batch-update-status", "/msi/student/batch-update-major",
+                        "/msi/student/batch-update-political-status", "/msi/student/batch-update-political-status/**",
                         "/msi/student/reset-password", "/msi/student/statistics",
                         "/msi/student/update", "/msi/student/delete/**").hasRole("ADMIN")
                 .antMatchers("/msi/grade/**", "/msi/activities/**").hasRole("ADMIN")

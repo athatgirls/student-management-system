@@ -77,6 +77,7 @@
             >
               导入学生
             </el-button>
+            <el-button @click="showPoliticalStatusImport = true">导入政治面貌</el-button>
             <el-button type="primary" @click="handleAdd">添加学生</el-button>
           </div>
         </div>
@@ -130,6 +131,13 @@
         <el-table-column type="selection" :width="isMobile ? 50 : 55" :class-name="isMobile ? 'hidden-mobile' : ''" />
         <el-table-column prop="studentId" label="学号" :width="isMobile ? 130 : 120" class-name="col-student-id" show-overflow-tooltip />
         <el-table-column prop="name" label="姓名" :width="isMobile ? 80 : 100" class-name="col-name" show-overflow-tooltip />
+        <el-table-column label="政治面貌" width="128">
+          <template #default="{ row }">
+            <el-button link type="primary" :aria-label="`编辑 ${row.name} 的政治面貌`" @click="editPoliticalStatus(row)">
+              {{ row.politicalStatus || '未设置' }}
+            </el-button>
+          </template>
+        </el-table-column>
         <el-table-column prop="major" label="专业" :min-width="isMobile ? 0 : 150" :class-name="isMobile ? 'hidden-mobile' : ''" show-overflow-tooltip />
         <el-table-column prop="grade" label="年级" :width="isMobile ? 70 : 100" class-name="col-grade" />
         <el-table-column prop="className" label="班级" :min-width="isMobile ? 0 : 120" :class-name="isMobile ? 'hidden-mobile' : ''" />
@@ -484,6 +492,37 @@
        </template>
      </el-dialog>
 
+     <el-dialog
+       v-model="showPoliticalStatusEditor"
+       title="编辑政治面貌"
+       width="min(440px, 94vw)"
+       :close-on-click-modal="!savingPoliticalStatus"
+       :close-on-press-escape="!savingPoliticalStatus"
+       :show-close="!savingPoliticalStatus"
+     >
+       <p>{{ politicalStatusStudent?.name }}（{{ politicalStatusStudent?.studentId }}）</p>
+       <el-form label-width="100px" @submit.prevent="savePoliticalStatus">
+         <el-form-item label="政治面貌">
+           <el-select v-model="newPoliticalStatus" placeholder="请选择政治面貌" :disabled="savingPoliticalStatus" style="width: 100%">
+             <el-option v-for="status in POLITICAL_STATUS_OPTIONS" :key="status" :label="status" :value="status" />
+           </el-select>
+         </el-form-item>
+       </el-form>
+       <template #footer>
+         <el-button :disabled="savingPoliticalStatus" @click="showPoliticalStatusEditor = false">取消</el-button>
+         <el-button
+           type="primary"
+           :loading="savingPoliticalStatus"
+           :disabled="!POLITICAL_STATUS_OPTIONS.includes(newPoliticalStatus)"
+           @click="savePoliticalStatus"
+         >保存</el-button>
+       </template>
+     </el-dialog>
+     <PoliticalStatusImportDialog
+       v-if="showPoliticalStatusImport"
+       v-model="showPoliticalStatusImport"
+       @updated="loadStudents"
+     />
      <MajorManageDialog v-model:visible="showMajorManageDialog" @changed="loadMajors" />
     </div>
   </template>
@@ -492,10 +531,12 @@
 import { ref, reactive, onMounted, computed, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Delete } from '@element-plus/icons-vue'
-import { getStudentList, createStudent, updateStudent, deleteStudent, importStudents, batchDeleteStudents, getAllGrades, batchUpdateStatus, batchUpdateMajor, resetStudentPassword } from '@/api/student'
+import { getStudentList, createStudent, updateStudent, deleteStudent, importStudents, batchDeleteStudents, getAllGrades, batchUpdateStatus, batchUpdateMajor, resetStudentPassword, updatePoliticalStatuses } from '@/api/student'
 import { createGrade, deleteGradeByName } from '@/api/grade'
 import { getMajors } from '@/api/major'
 import MajorManageDialog from '@/components/MajorManageDialog.vue'
+import PoliticalStatusImportDialog from '@/components/PoliticalStatusImportDialog.vue'
+import { POLITICAL_STATUS_OPTIONS } from '@/constants/politicalStatus'
 import { isPreviewMode } from '@/utils/previewMode'
 
 const loading = ref(false)
@@ -505,6 +546,11 @@ const tableRef = ref()
 const dialogVisible = ref(false)
 const dialogTitle = ref('')
 const formRef = ref()
+const showPoliticalStatusImport = ref(false)
+const showPoliticalStatusEditor = ref(false)
+const politicalStatusStudent = ref(null)
+const newPoliticalStatus = ref('')
+const savingPoliticalStatus = ref(false)
 
 // 检测是否为移动端
 const windowWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1920)
@@ -1013,6 +1059,40 @@ const handleEdit = (row) => {
   dialogTitle.value = '编辑学生'
   Object.assign(form, row)
   dialogVisible.value = true
+}
+
+const editPoliticalStatus = row => {
+  politicalStatusStudent.value = {
+    studentId: row.studentId,
+    name: row.name,
+    expectedCurrentStatus: row.politicalStatus ?? null
+  }
+  newPoliticalStatus.value = row.politicalStatus || ''
+  showPoliticalStatusEditor.value = true
+}
+
+const savePoliticalStatus = async () => {
+  if (savingPoliticalStatus.value || !POLITICAL_STATUS_OPTIONS.includes(newPoliticalStatus.value)) return
+  savingPoliticalStatus.value = true
+  try {
+    const response = await updatePoliticalStatuses([{
+      ...politicalStatusStudent.value,
+      rowNumber: 1,
+      politicalStatus: newPoliticalStatus.value
+    }], false)
+    const row = response.data?.rows?.[0]
+    if (response.code !== 200 || !['updated', 'unchanged'].includes(row?.status)) {
+      ElMessage.warning(row?.message || response.msg || '保存政治面貌失败')
+      return
+    }
+    ElMessage.success(row.status === 'unchanged' ? '政治面貌已是所选值' : '政治面貌已更新')
+    showPoliticalStatusEditor.value = false
+    await loadStudents()
+  } catch {
+    ElMessage.error('保存政治面貌失败，请稍后重试')
+  } finally {
+    savingPoliticalStatus.value = false
+  }
 }
 
 // 恢复学校现有固定格式初始密码，首次登录必须修改。

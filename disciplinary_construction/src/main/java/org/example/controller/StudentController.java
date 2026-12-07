@@ -9,6 +9,7 @@ import org.example.util.JwtUtil;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -33,6 +34,9 @@ public class StudentController {
     private CurrentUserAccessService currentUserAccessService;
     @Autowired
     private org.example.service.LoginAttemptLimiter loginAttemptLimiter;
+
+    @Autowired
+    private StudentPoliticalStatusBatchService studentPoliticalStatusBatchService;
 
     @PostMapping("/login")
     public ResponseEntity<Map<String, Object>> login(@RequestBody Map<String, String> loginForm) {
@@ -602,6 +606,36 @@ public class StudentController {
             result.put("msg", "批量修改专业失败: " + e.getMessage());
         }
         return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/batch-update-political-status")
+    public ResponseEntity<Map<String, Object>> batchUpdatePoliticalStatus(
+            @RequestBody Map<String, Object> requestBody, @CurrentUser Map<String, Object> currentUser) {
+        if (!currentUserAccessService.isAdmin(currentUser)) {
+            throw new AccessDeniedException("仅管理员可修改学生政治面貌");
+        }
+
+        Object rows = requestBody.get("rows");
+        if (!(rows instanceof List) || ((List<?>) rows).isEmpty()) {
+            return ResponseEntity.ok(Map.of("code", 400, "msg", "请提供待核对的学生记录"));
+        }
+        List<?> input = (List<?>) rows;
+        if (input.size() > StudentPoliticalStatusBatchService.MAX_ROWS) {
+            return ResponseEntity.ok(Map.of("code", 400, "msg", "单次最多处理 10000 行"));
+        }
+        Object previewValue = requestBody.getOrDefault("preview", true);
+        if (!(previewValue instanceof Boolean)) {
+            return ResponseEntity.ok(Map.of("code", 400, "msg", "预览选项必须为布尔值"));
+        }
+
+        boolean preview = (Boolean) previewValue;
+        try {
+            Map<String, Object> result = studentPoliticalStatusBatchService.process(input, preview);
+            return ResponseEntity.ok(Map.of("code", 200, "msg", preview ? "预览完成" : "保存处理完成", "data", result));
+        } catch (RuntimeException e) {
+            log.error("批量处理学生政治面貌失败，异常类型: {}", e.getClass().getSimpleName());
+            return ResponseEntity.ok(Map.of("code", 500, "msg", "处理未完成，请重新预览后重试"));
+        }
     }
 
     // 批量删除学生

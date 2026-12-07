@@ -44,6 +44,15 @@ export function updateStudent(studentData) {
   })
 }
 
+export function updatePoliticalStatuses(rows, preview = true) {
+  return request({
+    url: '/student/batch-update-political-status',
+    method: 'post',
+    data: { rows, preview },
+    timeout: 60000
+  })
+}
+
 // 删除学生
 export function deleteStudent(id) {
   return request({
