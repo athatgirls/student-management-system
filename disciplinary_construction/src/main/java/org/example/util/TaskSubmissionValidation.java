@@ -20,7 +20,7 @@ public final class TaskSubmissionValidation {
             SubmissionValidation.required(field.getFieldName(), "字段名称");
             field.setFieldName(field.getFieldName().trim());
             if (!names.add(field.getFieldName())) throw new IllegalArgumentException("字段名称不能重复");
-            if (!Arrays.asList("text", "textarea", "number", "date", "select", "file").contains(field.getFieldType()))
+            if (!Arrays.asList("text", "textarea", "phone", "number", "date", "select", "file", "region").contains(field.getFieldType()))
                 throw new IllegalArgumentException("字段类型无效");
             if ("select".equals(field.getFieldType()) && (field.getOptions() == null || field.getOptions().isEmpty()
                     || field.getOptions().stream().anyMatch(value -> value == null || value.isBlank())))
@@ -45,9 +45,20 @@ public final class TaskSubmissionValidation {
         for (DailyTaskModel.TaskField field : task.getFields()) {
             if (field.getConditionalField() != null && !field.getConditionalField().isBlank()
                     && field.getConditionalValue() != null && !field.getConditionalValue().isBlank()
-                    && !field.getConditionalValue().equals(values.path(field.getConditionalField()).asText())) continue;
+                    && !field.getConditionalValue().equals(fieldText(values.path(field.getConditionalField())))) continue;
             String name = field.getFieldName();
-            String value = values.path(name).isNull() ? "" : values.path(name).asText("");
+            JsonNode fieldValue = values.path(name);
+            if ("region".equals(field.getFieldType()) && fieldValue.isObject()) {
+                JsonNode codes = fieldValue.path("codes");
+                if (!codes.isArray() || codes.isEmpty() || !fieldValue.path("label").isTextual()
+                        || fieldValue.path("label").asText().isBlank())
+                    throw new IllegalArgumentException(name + "地区格式无效");
+                for (JsonNode code : codes) {
+                    if (!code.isTextual() || !code.asText().matches("[0-9]{6}"))
+                        throw new IllegalArgumentException(name + "地区格式无效");
+                }
+            }
+            String value = "region".equals(field.getFieldType()) ? fieldText(fieldValue) : fieldValue.asText("");
             if (field.isRequired()) SubmissionValidation.required(value, name);
             if (value.isBlank()) continue;
             if ("select".equals(field.getFieldType()) && field.getOptions() != null && !field.getOptions().contains(value))
@@ -68,6 +79,11 @@ public final class TaskSubmissionValidation {
             }
         }
     }
+
+    private static String fieldText(JsonNode value) {
+        return value.isObject() && value.path("codes").isArray() ? value.path("label").asText("") : value.asText("");
+    }
+
     private static LocalDateTime date(String value, String name) {
         try {
             if (value.length() == 10) return LocalDate.parse(value).atStartOfDay();

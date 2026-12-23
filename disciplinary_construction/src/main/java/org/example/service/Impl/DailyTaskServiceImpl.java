@@ -201,7 +201,7 @@ public class DailyTaskServiceImpl implements DailyTaskService {
                             java.util.Map<String, Object> fieldData = (java.util.Map<String, Object>) mapper.readValue(content, java.util.Map.class);
                             // 将每个字段的值添加到行中
                             for (DailyTaskModel.TaskField field : task.getFields()) {
-                                Object fieldValue = fieldData.get(field.getFieldName());
+                                Object fieldValue = completionFieldValue(field, fieldData.get(field.getFieldName()));
                                 row.put("field_" + field.getFieldName(), fieldValue != null ? fieldValue : "");
                             }
                         } catch (Exception e) {
@@ -248,7 +248,7 @@ public class DailyTaskServiceImpl implements DailyTaskService {
                                 java.util.Map<String, Object> fieldData = (java.util.Map<String, Object>) mapper.readValue(content, java.util.Map.class);
                                 // 将每个字段的值添加到行中
                                 for (DailyTaskModel.TaskField field : task.getFields()) {
-                                    Object fieldValue = fieldData.get(field.getFieldName());
+                                    Object fieldValue = completionFieldValue(field, fieldData.get(field.getFieldName()));
                                     row.put("field_" + field.getFieldName(), fieldValue != null ? fieldValue : "");
                                 }
                             } catch (Exception e) {
@@ -310,7 +310,7 @@ public class DailyTaskServiceImpl implements DailyTaskService {
                         java.util.Map<String, Object> fieldData = mapper.readValue(content, java.util.Map.class);
                         // 将字段数据添加到行中
                         for (DailyTaskModel.TaskField field : task.getFields()) {
-                            row.put("field_" + field.getFieldName(), fieldData.get(field.getFieldName()));
+                            row.put("field_" + field.getFieldName(), completionFieldValue(field, fieldData.get(field.getFieldName())));
                         }
                     } catch (Exception e) {
                         // 如果解析失败，保持原样
@@ -340,6 +340,13 @@ public class DailyTaskServiceImpl implements DailyTaskService {
         writer.close();
         
         return out.toByteArray();
+    }
+
+    private Object completionFieldValue(DailyTaskModel.TaskField field, Object value) {
+        if ("region".equals(field.getFieldType()) && value instanceof Map) {
+            return ((Map<?, ?>) value).get("label");
+        }
+        return value;
     }
     
     @Override
