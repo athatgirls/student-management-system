@@ -426,12 +426,12 @@
     </div>
 
     <!-- 任务提交弹窗 -->
-    <el-dialog v-model="submitDialogVisible" :title="'完成任务：' + currentTask.title" width="700px" destroy-on-close
+    <el-dialog v-model="submitDialogVisible" :title="'完成任务：' + currentTask.title" width="min(700px, 95vw)" destroy-on-close
       :close-on-click-modal="!taskSubmissionUploading && !taskSubmitting" :close-on-press-escape="!taskSubmissionUploading && !taskSubmitting" :show-close="!taskSubmissionUploading && !taskSubmitting">
       <div style="margin-bottom: 15px; color: #666;">
         {{ currentTask.description }}
       </div>
-      <el-form :model="submitForm" label-width="120px">
+      <el-form :model="submitForm" label-position="top" class="task-submit-form">
         <!-- 如果有字段定义，动态渲染表单 -->
         <template v-if="currentTask.fields && currentTask.fields.length > 0">
           <el-form-item 
@@ -446,6 +446,14 @@
               v-if="field.fieldType === 'text'"
               v-model="submitForm.fieldData[field.fieldName]"
               :placeholder="field.placeholder || '请输入' + field.fieldName"
+            />
+            <!-- 电话号码类型：按文本处理，不显示数字加减按钮 -->
+            <el-input
+              v-else-if="field.fieldType === 'phone'"
+              v-model="submitForm.fieldData[field.fieldName]"
+              :placeholder="field.placeholder || '请输入电话号码'"
+              inputmode="tel"
+              maxlength="20"
             />
             <!-- 数字类型 -->
             <el-input-number 
@@ -477,6 +485,21 @@
                 :value="option" 
               />
             </el-select>
+            <!-- 省/市/区三级联动 -->
+            <el-cascader
+              v-else-if="field.fieldType === 'region'"
+              :model-value="getRegionCodePath(submitForm.fieldData[field.fieldName])"
+              :options="taskRegionOptions"
+              :placeholder="field.placeholder || '请选择省/市/区县'"
+              clearable
+              filterable
+              style="width: 100%"
+              @update:model-value="value => setRegionFieldValue(field, value)"
+            />
+            <div v-if="field.fieldType === 'region' && needsRegionReselection(submitForm.fieldData[field.fieldName])">
+              原地区“{{ submitForm.fieldData[field.fieldName] }}”无法唯一匹配，请重新选择。
+              <el-button v-if="!field.required" link @click="setRegionFieldValue(field, [])">清除</el-button>
+            </div>
           </el-form-item>
         </template>
         <!-- 如果没有字段定义，使用原来的文本域 -->
@@ -807,6 +830,7 @@ import { getActiveDailyTasks, submitDailyTask, getMyDailyTaskSubmission, listIte
 import { createLeaveRequest, getMyLeaveRequests, checkIn, uploadLeaveEvidence } from '@/api/leave'
 import { useStore } from 'vuex'
 import { getImageUrl, isImage, getFileName } from '@/utils/imageUrl'
+import { regionData } from '@/utils/china-area-data'
 
 const store = useStore()
 const userInfo = computed(() => store.state.user || {})
@@ -903,32 +927,110 @@ const submitForm = reactive({
 const taskSubmissionUploading = ref(false)
 const taskSubmitting = ref(false)
 
+// 学生身份字段自动填充
+const getAutoFillFieldValue = (field) => {
+  if (field.fieldType !== 'text') return ''
+  const fieldName = String(field?.fieldName || '').trim()
+  if (fieldName === '学号') return userInfo.value.studentId || ''
+  if (fieldName === '姓名') return userInfo.value.name || ''
+  return ''
+}
+
+// 地区字典中同名的选项显示区划代码，提交时仍使用字典中的地区名称。
+const buildTaskRegionOptions = (options) => {
+  const labelCounts = new Map()
+  for (const { label } of options) {
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
+  }
+  return options.map(option => ({
+    ...option,
+    label: labelCounts.get(option.label) > 1 ? `${option.label}（${option.value}）` : option.label,
+    ...(option.children ? { children: buildTaskRegionOptions(option.children) } : {})
+  }))
+}
+
+const taskRegionOptions = buildTaskRegionOptions(regionData)
+
+const normalizeRegionLabel = (value) =>
+  typeof value === 'string' ? value.split('/').map(label => label.trim()).join('/') : ''
+
+// 新提交直接使用地区代码，旧提交仅在名称能唯一匹配时回显。
+const getRegionCodePath = (value) => {
+  if (Array.isArray(value?.codes)) return value.codes
+  if (typeof value !== 'string' || !value) return []
+  const labels = normalizeRegionLabel(value).split('/')
+  const codes = []
+  let options = regionData
+  for (const label of labels) {
+    const matches = (options || []).filter(option => option.label === label)
+    if (matches.length !== 1) return []
+    const [matched] = matches
+    codes.push(matched.value)
+    options = matched.children
+  }
+  return options?.length ? [] : codes
+}
+
+const needsRegionReselection = (value) => typeof value === 'string' && value !== '' && !getRegionCodePath(value).length
+
+// 用代码回显，保留名称供显示条件、管理端列表和导出使用。
+const getRegionFieldValue = (codes) => {
+  const labels = []
+  let options = regionData
+  for (const code of (codes || [])) {
+    const matched = (options || []).find(option => option.value === code)
+    if (!matched) return ''
+    labels.push(matched.label)
+    options = matched.children
+  }
+  return labels.length && !options?.length ? { codes: [...codes], label: labels.join('/') } : ''
+}
+
+const setRegionFieldValue = (field, codes) => {
+  submitForm.fieldData[field.fieldName] = getRegionFieldValue(codes)
+  handleFieldChange(field.fieldName)
+}
+
+const matchesFieldCondition = (field, sourceField) => {
+  const value = submitForm.fieldData[sourceField.fieldName]
+  if (sourceField.fieldType === 'region') {
+    const label = Array.isArray(value?.codes) ? value.label : value
+    return normalizeRegionLabel(label) === normalizeRegionLabel(field.conditionalValue)
+  }
+  return value === field.conditionalValue
+}
+
 // 判断字段是否应该显示（条件显示逻辑）
 const shouldShowField = (field) => {
-  // 如果没有条件字段，始终显示
-  if (!field.conditionalField || !field.conditionalValue) {
-    return true
+  const visited = new Set()
+  let dependent = field
+  while (dependent.conditionalField && dependent.conditionalValue) {
+    if (visited.has(dependent)) return false
+    visited.add(dependent)
+    const sourceField = currentTask.value.fields.find(candidate => candidate.fieldName === dependent.conditionalField)
+    if (!sourceField || !matchesFieldCondition(dependent, sourceField)) return false
+    dependent = sourceField
   }
-  
-  // 获取依赖字段的值
-  const dependentValue = submitForm.fieldData[field.conditionalField]
-  
-  // 如果依赖字段的值等于条件值，则显示
-  return dependentValue === field.conditionalValue
+  return true
 }
+
+watch(() => submitDialogVisible.value ? (currentTask.value.fields || []).filter(shouldShowField) : [], (fields, previousFields) => {
+  for (const field of fields) {
+    if (previousFields.includes(field) || submitForm.fieldData[field.fieldName]) continue
+    const value = getAutoFillFieldValue(field)
+    if (value) submitForm.fieldData[field.fieldName] = value
+  }
+})
 
 // 处理字段值变化（当条件字段的值改变时，清空被隐藏字段的值）
 const handleFieldChange = (fieldName) => {
-  // 检查是否有字段依赖当前字段
-  if (currentTask.value.fields) {
-    currentTask.value.fields.forEach(field => {
-      if (field.conditionalField === fieldName) {
-        // 如果依赖字段的值不等于条件值，清空当前字段的值
-        if (submitForm.fieldData[fieldName] !== field.conditionalValue) {
-          submitForm.fieldData[field.fieldName] = ''
-        }
-      }
-    })
+  const fields = currentTask.value.fields || []
+  const sourceField = fields.find(field => field.fieldName === fieldName)
+  if (!sourceField) return
+  for (const field of fields) {
+    if (field.conditionalField === fieldName && !matchesFieldCondition(field, sourceField)) {
+      submitForm.fieldData[field.fieldName] = ''
+    }
   }
 }
 
@@ -1044,7 +1146,7 @@ const openSubmit = async (task) => {
   submitForm.attachments = ''
   submitForm.fieldData = {}
   
-  // 如果有字段定义，初始化字段数据
+  // 初始化字段，等旧提交加载完、弹窗打开后再为可见的身份字段预填。
   if (processedTask.fields && processedTask.fields.length > 0) {
     processedTask.fields.forEach(field => {
       submitForm.fieldData[field.fieldName] = ''
@@ -1070,8 +1172,8 @@ const openSubmit = async (task) => {
       // 尝试解析为JSON（字段化数据）
       try {
         const parsed = JSON.parse(previousContent)
-        if (typeof parsed === 'object' && !Array.isArray(parsed)) {
-          submitForm.fieldData = parsed
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          submitForm.fieldData = { ...submitForm.fieldData, ...parsed }
         } else {
           submitForm.content = previousContent
         }
@@ -1090,7 +1192,9 @@ const openSubmit = async (task) => {
 const handleSubmitTask = async () => {
   if (taskSubmissionUploading.value) return ElMessage.warning('请等待材料上传完成')
   if (taskSubmitting.value) return
-  const dateError = taskDateError((currentTask.value.fields || []).filter(shouldShowField), submitForm.fieldData)
+  const visibleFields = (currentTask.value.fields || []).filter(shouldShowField)
+  const visibleValues = Object.fromEntries(visibleFields.map(field => [field.fieldName, submitForm.fieldData[field.fieldName]]))
+  const dateError = taskDateError(visibleFields, visibleValues)
   if (dateError) return ElMessage.warning(dateError)
   // 检查报名型任务是否已满员
   if (currentTask.value.taskCategory === 'registration' && !currentTask.value.completed) {
@@ -1103,14 +1207,19 @@ const handleSubmitTask = async () => {
   
   // 如果有字段定义，验证必填字段（只验证显示的字段）
   if (currentTask.value.fields && currentTask.value.fields.length > 0) {
-    for (const field of currentTask.value.fields) {
-      // 只验证显示的字段
-      if (shouldShowField(field) && field.required && (submitForm.fieldData[field.fieldName] == null || String(submitForm.fieldData[field.fieldName]).trim() === '')) {
+    for (const field of visibleFields) {
+      const value = visibleValues[field.fieldName]
+      if (field.fieldType === 'region' && needsRegionReselection(value)) {
+        return ElMessage.warning(`请重新选择地区：${field.fieldName}`)
+      }
+      if (field.required && (value == null || String(value).trim() === '')) {
         return ElMessage.warning(`请填写必填字段：${field.fieldName}`)
       }
+      if (field.fieldType === 'region' && typeof value === 'string' && value) {
+        visibleValues[field.fieldName] = getRegionFieldValue(getRegionCodePath(value))
+      }
     }
-    // 将字段数据转换为JSON字符串
-    submitForm.content = JSON.stringify(submitForm.fieldData)
+    submitForm.content = JSON.stringify(visibleValues)
   } else {
     // 如果没有字段定义，使用原来的文本内容
     if (!submitForm.content) {
@@ -2745,5 +2854,24 @@ watch(() => [route.path, route.query], () => {
   .date-value {
     font-size: 13px;
   }
+}
+
+/* 任务提交表单：标签置顶并自动换行，避免长字段名溢出重叠 */
+.task-submit-form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+
+.task-submit-form :deep(.el-form-item__label) {
+  height: auto;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: left;
+  align-items: flex-start;
+}
+
+.task-submit-form :deep(.el-form-item__content) {
+  min-width: 0;
 }
 </style>

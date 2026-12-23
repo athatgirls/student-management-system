@@ -474,10 +474,10 @@
           <div class="field-list">
             <div v-for="(field, index) in taskForm.fields" :key="index" class="field-item">
               <el-row :gutter="10" align="middle">
-                <el-col :span="6">
+                <el-col :span="7">
                   <el-input v-model="field.fieldName" placeholder="字段名称" />
                 </el-col>
-                <el-col :span="5">
+                <el-col :span="6">
                   <el-select 
                     v-model="field.fieldType" 
                     placeholder="字段类型" 
@@ -485,22 +485,24 @@
                     @change="() => handleFieldTypeChange(index)"
                   >
                     <el-option label="文本" value="text" />
+                    <el-option label="电话号码" value="phone" />
                     <el-option label="数字" value="number" />
                     <el-option label="日期" value="date" />
                     <el-option label="下拉选择" value="select" />
+                    <el-option label="省/市/区选择" value="region" />
                   </el-select>
                 </el-col>
-                <el-col :span="4">
+                <el-col :span="3">
                   <el-checkbox v-model="field.required">必填</el-checkbox>
                 </el-col>
-                <el-col :span="7" v-show="field.fieldType === 'select'">
+                <el-col :span="6" v-show="field.fieldType === 'select'">
                   <el-input 
                     v-model="field.optionsText" 
                     placeholder="选项(空格分隔)" 
                     @focus="() => {}"
                   />
                 </el-col>
-                <el-col :span="2">
+                <el-col :span="2" style="margin-left: auto">
                   <el-button type="danger" :icon="Delete" circle @click="removeField(index)" />
                 </el-col>
               </el-row>
@@ -1585,6 +1587,11 @@ onMounted(initPage)
 .review-header .muted{color:#94a3b8}
 
 .section-card{border:1px solid #ebeef5;background:#fff}
+/* 任务字段定义：占满表单项宽度，避免行内控件被挤压 */
+.field-list{width:100%}
+.field-item{width:100%;padding:10px 0;border-bottom:1px dashed #ebeef5}
+.field-item:last-of-type{border-bottom:none}
+.field-item :deep(.el-row){width:100%}
 .section-title{font-weight:600}
 .proof-area{margin-top:6px}
 .file-box{display:flex;gap:10px;align-items:center;padding:12px;border:1px dashed #e5e7eb;border-radius:8px;background:#fafafa}

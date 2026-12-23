@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.model.DailyTaskModel;
 import java.time.*;
 import java.util.*;
+import java.util.stream.Collectors;
 
 public final class TaskSubmissionValidation {
     private TaskSubmissionValidation() { }
@@ -20,7 +21,7 @@ public final class TaskSubmissionValidation {
             SubmissionValidation.required(field.getFieldName(), "字段名称");
             field.setFieldName(field.getFieldName().trim());
             if (!names.add(field.getFieldName())) throw new IllegalArgumentException("字段名称不能重复");
-            if (!Arrays.asList("text", "textarea", "number", "date", "select", "file").contains(field.getFieldType()))
+            if (!Arrays.asList("text", "textarea", "phone", "number", "date", "select", "file", "region").contains(field.getFieldType()))
                 throw new IllegalArgumentException("字段类型无效");
             if ("select".equals(field.getFieldType()) && (field.getOptions() == null || field.getOptions().isEmpty()
                     || field.getOptions().stream().anyMatch(value -> value == null || value.isBlank())))
@@ -42,12 +43,19 @@ public final class TaskSubmissionValidation {
         try { values = new ObjectMapper().readTree(content == null ? "{}" : content); }
         catch (Exception e) { throw new IllegalArgumentException("任务填写内容格式错误"); }
         if (values == null || !values.isObject()) throw new IllegalArgumentException("任务填写内容格式错误");
+        Set<String> regionFields = task.getFields().stream()
+                .filter(field -> "region".equals(field.getFieldType()))
+                .map(DailyTaskModel.TaskField::getFieldName)
+                .collect(Collectors.toSet());
         for (DailyTaskModel.TaskField field : task.getFields()) {
-            if (field.getConditionalField() != null && !field.getConditionalField().isBlank()
-                    && field.getConditionalValue() != null && !field.getConditionalValue().isBlank()
-                    && !field.getConditionalValue().equals(values.path(field.getConditionalField()).asText())) continue;
+            if (!matchesCondition(field, values, regionFields)) continue;
             String name = field.getFieldName();
-            String value = values.path(name).isNull() ? "" : values.path(name).asText("");
+            JsonNode fieldValue = values.path(name);
+            boolean isRegion = "region".equals(field.getFieldType());
+            if (isRegion && fieldValue.isObject() && !isValidRegionSelection(fieldValue)) {
+                throw new IllegalArgumentException(name + "地区格式无效");
+            }
+            String value = isRegion ? regionLabel(fieldValue) : fieldValue.asText("");
             if (field.isRequired()) SubmissionValidation.required(value, name);
             if (value.isBlank()) continue;
             if ("select".equals(field.getFieldType()) && field.getOptions() != null && !field.getOptions().contains(value))
@@ -68,6 +76,42 @@ public final class TaskSubmissionValidation {
             }
         }
     }
+
+    private static boolean matchesCondition(DailyTaskModel.TaskField field, JsonNode values, Set<String> regionFields) {
+        String dependency = field.getConditionalField();
+        String expected = field.getConditionalValue();
+        if (dependency == null || dependency.isBlank() || expected == null || expected.isBlank()) return true;
+
+        JsonNode actual = values.path(dependency);
+        if (regionFields.contains(dependency)) {
+            return normalizeRegionLabel(expected).equals(normalizeRegionLabel(regionLabel(actual)));
+        }
+        return expected.equals(actual.asText(""));
+    }
+
+    private static boolean isValidRegionSelection(JsonNode value) {
+        JsonNode codes = value.path("codes");
+        JsonNode label = value.path("label");
+        if (!codes.isArray() || codes.size() < 2 || codes.size() > 3
+                || !label.isTextual() || label.asText().isBlank()) return false;
+
+        for (int index = 0; index < codes.size(); index++) {
+            JsonNode code = codes.get(index);
+            // Some region data uses nine-digit street or township codes at the third level.
+            String format = index == 2 ? "[0-9]{6}([0-9]{3})?" : "[0-9]{6}";
+            if (!code.isTextual() || !code.asText().matches(format)) return false;
+        }
+        return true;
+    }
+
+    private static String regionLabel(JsonNode value) {
+        return value.isObject() ? value.path("label").asText("") : value.asText("");
+    }
+
+    private static String normalizeRegionLabel(String label) {
+        return label.replaceAll("(?U)^\\s+|\\s+$", "").replaceAll("(?U)\\s*/\\s*", "/");
+    }
+
     private static LocalDateTime date(String value, String name) {
         try {
             if (value.length() == 10) return LocalDate.parse(value).atStartOfDay();

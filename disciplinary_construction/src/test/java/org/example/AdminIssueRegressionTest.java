@@ -73,6 +73,74 @@ class AdminIssueRegressionTest {
         assertThrows(IllegalArgumentException.class, () -> TaskSubmissionValidation.validateDefinition(task));
         task.setFields(Collections.singletonList(field));
         assertDoesNotThrow(() -> TaskSubmissionValidation.validateDefinition(task));
+        DailyTaskModel.TaskField regionField = new DailyTaskModel.TaskField();
+        regionField.setFieldName("假期去向"); regionField.setFieldType("region");
+        DailyTaskModel.TaskField phoneField = new DailyTaskModel.TaskField();
+        phoneField.setFieldName("联系电话"); phoneField.setFieldType("phone");
+        task.setFields(Arrays.asList(field, regionField, phoneField));
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validateDefinition(task));
+    }
+
+    @Test
+    void regionSubmissionAcceptsLegacyLabelsAndUsesLabelsForConditionalFields() {
+        DailyTaskModel task = validTask();
+        task.setActive(true);
+        DailyTaskModel.TaskField region = new DailyTaskModel.TaskField();
+        region.setFieldName("去向");
+        region.setFieldType("region");
+        region.setRequired(true);
+        DailyTaskModel.TaskField contact = new DailyTaskModel.TaskField();
+        contact.setFieldName("联系电话");
+        contact.setFieldType("phone");
+        contact.setRequired(true);
+        contact.setConditionalField("去向");
+        contact.setConditionalValue(" 江苏省 / 南通市 / 崇川区 ");
+        task.setFields(List.of(region, contact));
+
+        String selectedRegion = "\"去向\":{\"codes\":[\"320000\",\"320600\",\"320613\"],\"label\":\"江苏省/南通市/崇川区\"}";
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validate(task, "{" + selectedRegion + ",\"联系电话\":\"0123456789\"}"));
+        assertThrows(IllegalArgumentException.class, () -> TaskSubmissionValidation.validate(task, "{" + selectedRegion + "}"));
+        contact.setConditionalValue("江苏省/南通市/崇川区");
+        String legacyRegion = "\"去向\":\" 江苏省 / 南通市 / 崇川区 \"";
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validate(task, "{" + legacyRegion + ",\"联系电话\":\"0123456789\"}"));
+        assertThrows(IllegalArgumentException.class, () -> TaskSubmissionValidation.validate(task, "{" + legacyRegion + "}"));
+    }
+
+    @Test
+    void regionSubmissionAcceptsDatasetLeafLengths() {
+        DailyTaskModel task = validTask();
+        task.setActive(true);
+        DailyTaskModel.TaskField region = new DailyTaskModel.TaskField();
+        region.setFieldName("去向");
+        region.setFieldType("region");
+        region.setRequired(true);
+        task.setFields(List.of(region));
+
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validate(task,
+                "{\"去向\":{\"codes\":[\"440000\",\"441900\",\"441900003\"],\"label\":\"广东省/东莞市/东城街道\"}}"));
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validate(task,
+                "{\"去向\":{\"codes\":[\"810000\",\"810001\"],\"label\":\"香港特別行政區/中西區\"}}"));
+        assertThrows(IllegalArgumentException.class, () -> TaskSubmissionValidation.validate(task,
+                "{\"去向\":{\"codes\":[\"440000\",\"441900\",\"4419003\"],\"label\":\"广东省/东莞市/东城街道\"}}"));
+    }
+
+    @Test
+    void textConditionalFieldsStillMatchWhitespaceExactly() {
+        DailyTaskModel task = validTask();
+        task.setActive(true);
+        DailyTaskModel.TaskField note = new DailyTaskModel.TaskField();
+        note.setFieldName("备注");
+        note.setFieldType("text");
+        DailyTaskModel.TaskField detail = new DailyTaskModel.TaskField();
+        detail.setFieldName("详细说明");
+        detail.setFieldType("text");
+        detail.setRequired(true);
+        detail.setConditionalField("备注");
+        detail.setConditionalValue("甲 / 乙");
+        task.setFields(List.of(note, detail));
+
+        assertDoesNotThrow(() -> TaskSubmissionValidation.validate(task, "{\"备注\":\"甲/乙\"}"));
+        assertThrows(IllegalArgumentException.class, () -> TaskSubmissionValidation.validate(task, "{\"备注\":\"甲 / 乙\"}"));
     }
 
     @Test
