@@ -489,7 +489,7 @@
             <el-cascader
               v-else-if="field.fieldType === 'region'"
               :model-value="getRegionCodePath(submitForm.fieldData[field.fieldName])"
-              :options="regionData"
+              :options="taskRegionOptions"
               :placeholder="field.placeholder || '请选择省/市/区县'"
               clearable
               filterable
@@ -936,11 +936,29 @@ const getAutoFillFieldValue = (field) => {
   return ''
 }
 
+// 地区字典中同名的选项显示区划代码，提交时仍使用字典中的地区名称。
+const buildTaskRegionOptions = (options) => {
+  const labelCounts = new Map()
+  for (const { label } of options) {
+    labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
+  }
+  return options.map(option => ({
+    ...option,
+    label: labelCounts.get(option.label) > 1 ? `${option.label}（${option.value}）` : option.label,
+    ...(option.children ? { children: buildTaskRegionOptions(option.children) } : {})
+  }))
+}
+
+const taskRegionOptions = buildTaskRegionOptions(regionData)
+
+const normalizeRegionLabel = (value) =>
+  typeof value === 'string' ? value.split('/').map(label => label.trim()).join('/') : ''
+
 // 新提交直接使用地区代码，旧提交仅在名称能唯一匹配时回显。
 const getRegionCodePath = (value) => {
   if (Array.isArray(value?.codes)) return value.codes
   if (typeof value !== 'string' || !value) return []
-  const labels = value.split('/').map(label => label.trim())
+  const labels = normalizeRegionLabel(value).split('/')
   const codes = []
   let options = regionData
   for (const label of labels) {
@@ -973,9 +991,13 @@ const setRegionFieldValue = (field, codes) => {
   handleFieldChange(field.fieldName)
 }
 
-const getConditionFieldValue = (fieldName) => {
-  const value = submitForm.fieldData[fieldName]
-  return Array.isArray(value?.codes) ? value.label : value
+const matchesFieldCondition = (field, sourceField) => {
+  const value = submitForm.fieldData[sourceField.fieldName]
+  if (sourceField.fieldType === 'region') {
+    const label = Array.isArray(value?.codes) ? value.label : value
+    return normalizeRegionLabel(label) === normalizeRegionLabel(field.conditionalValue)
+  }
+  return value === field.conditionalValue
 }
 
 // 判断字段是否应该显示（条件显示逻辑）
@@ -983,12 +1005,11 @@ const shouldShowField = (field) => {
   const visited = new Set()
   let dependent = field
   while (dependent.conditionalField && dependent.conditionalValue) {
-    if (visited.has(dependent) || getConditionFieldValue(dependent.conditionalField) !== dependent.conditionalValue) {
-      return false
-    }
+    if (visited.has(dependent)) return false
     visited.add(dependent)
-    dependent = currentTask.value.fields.find(candidate => candidate.fieldName === dependent.conditionalField)
-    if (!dependent) return false
+    const sourceField = currentTask.value.fields.find(candidate => candidate.fieldName === dependent.conditionalField)
+    if (!sourceField || !matchesFieldCondition(dependent, sourceField)) return false
+    dependent = sourceField
   }
   return true
 }
@@ -1003,16 +1024,13 @@ watch(() => submitDialogVisible.value ? (currentTask.value.fields || []).filter(
 
 // 处理字段值变化（当条件字段的值改变时，清空被隐藏字段的值）
 const handleFieldChange = (fieldName) => {
-  // 检查是否有字段依赖当前字段
-  if (currentTask.value.fields) {
-    currentTask.value.fields.forEach(field => {
-      if (field.conditionalField === fieldName) {
-        // 如果依赖字段的值不等于条件值，清空当前字段的值
-        if (getConditionFieldValue(fieldName) !== field.conditionalValue) {
-          submitForm.fieldData[field.fieldName] = ''
-        }
-      }
-    })
+  const fields = currentTask.value.fields || []
+  const sourceField = fields.find(field => field.fieldName === fieldName)
+  if (!sourceField) return
+  for (const field of fields) {
+    if (field.conditionalField === fieldName && !matchesFieldCondition(field, sourceField)) {
+      submitForm.fieldData[field.fieldName] = ''
+    }
   }
 }
 
